@@ -1,6 +1,6 @@
 # kit
 
-**kit** is a lightweight, browser-based collection of small self-contained tools. 
+**kit** is a lightweight, browser-based collection of small self-contained tools.
 
 ---
 
