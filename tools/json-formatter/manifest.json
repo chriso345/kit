@@ -1,8 +1,11 @@
 {
-  "$schema": "../../tool.schema.json",
-  "id": "json-formatter",
-  "name": "JSON Formatter",
-  "description": "Validate, pretty-print, and minify JSON.",
-  "version": "1",
-  "build": {}
+	"$schema": "../../tool.schema.json",
+	"id": "json-formatter",
+	"name": "JSON formatter",
+	"description": "Tidy, check and minify",
+	"intro": "Paste messy JSON and get it indented and checked.",
+	"icon": "{ }",
+	"tags": ["Code", "Convert"],
+	"version": "2",
+	"build": {}
 }

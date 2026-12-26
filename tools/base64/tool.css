@@ -1,0 +1,8 @@
+.b64-preview {
+	max-width: 100%;
+	max-height: 180px;
+	object-fit: contain;
+	align-self: flex-start;
+	border: 1px solid var(--line);
+	border-radius: var(--radius);
+}

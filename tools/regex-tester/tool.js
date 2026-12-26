@@ -1,187 +1,157 @@
+const MAX_MATCHES = 500;
+
+const FLAGS = [
+	{ flag: "g", label: "Global" },
+	{ flag: "i", label: "Ignore case" },
+	{ flag: "m", label: "Multiline" },
+];
+
+const CHEATS = [
+	[".", "Any character except a newline"],
+	["\\d \\w \\s", "Digit, word character, space"],
+	["\\D \\W \\S", "Not a digit, word character, space"],
+	["[abc] [^abc]", "Any of these, none of these"],
+	["^ $", "Start, end"],
+	["\\b", "Word boundary"],
+	["* + ?", "0 or more, 1 or more, 0 or 1"],
+	["{2,5}", "Between 2 and 5 times"],
+	["*? +?", "As few as possible"],
+	["(x) (?:x)", "Group, group without capture"],
+	["a|b", "a or b"],
+	["\\.", "A literal dot"],
+];
+
+function escapeHtml(s) {
+	return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
 export async function mount(container) {
 	container.innerHTML = `
-    <div class="field-group">
-      <label class="field-label">Pattern</label>
-      <div class="regex-pattern-row">
-        <span class="regex-delimiter">/</span>
-        <input
-          id="pattern-input"
-          class="input regex-pattern-input"
-          type="text"
-          spellcheck="false"
-          placeholder="pattern"
-        />
-        <span class="regex-delimiter">/</span>
-        <input
-          id="flags-input"
-          class="input regex-flags-input"
-          type="text"
-          spellcheck="false"
-          placeholder="flags"
-          maxlength="6"
-        />
-      </div>
-    </div>
+		<div class="workspace regex">
+			<section class="pane">
+				<h2><label for="pattern">Pattern</label></h2>
+				<input id="pattern" class="field mono" type="text" spellcheck="false" autocomplete="off">
+				<p class="pane-note error" id="pattern-error" role="status" hidden></p>
+				<h2><label for="test-text">Test text</label></h2>
+				<div class="regex-editor">
+					<pre class="mono" id="marks" aria-hidden="true"></pre>
+					<textarea id="test-text" class="field mono" spellcheck="false"></textarea>
+				</div>
+			</section>
+			<aside class="pane">
+				<div id="results">
+					<h2 id="count" role="status"></h2>
+					<table class="data-table">
+						<thead><tr><th>Match</th><th>Position</th></tr></thead>
+						<tbody id="rows"></tbody>
+					</table>
+				</div>
+				<div id="cheats" hidden>
+					<h2>Cheat sheet</h2>
+					<table class="data-table">
+						<tbody>${CHEATS.map(([p, d]) => `<tr><td><code>${escapeHtml(p)}</code></td><td>${d}</td></tr>`).join("")}</tbody>
+					</table>
+				</div>
+			</aside>
+		</div>
+		<div class="actionbar">
+			${FLAGS.map((f) => `<button type="button" class="btn" data-flag="${f.flag}" aria-pressed="${f.flag === "g"}">${f.label}</button>`).join("")}
+			<button type="button" class="btn" id="cheat-btn" aria-expanded="false">Cheat sheet</button>
+			<button type="button" class="btn" id="copy-btn">Copy pattern</button>
+		</div>`;
 
-    <div class="field-group">
-      <label class="field-label">Test String <span id="match-count" class="match-count"></span></label>
-      <div class="code-editor">
-        <div class="code-editor__gutter" id="test-gutter">1</div>
-        <div class="code-editor__body">
-          <div class="code-editor__content">
-            <pre id="test-highlight" class="code-editor__highlight"></pre>
-          </div>
-          <textarea
-            id="test-box"
-            class="code-editor__input"
-            spellcheck="false"
-            placeholder="Enter test string..."
-          ></textarea>
-        </div>
-      </div>
-    </div>
+	const $ = (id) => container.querySelector(`#${id}`);
+	const pattern = $("pattern");
+	const text = $("test-text");
+	const marks = $("marks");
+	const flags = new Set(["g"]);
 
-    <div class="field-group" id="groups-section" style="display: none;">
-      <label class="field-label">Capture Groups</label>
-      <div id="groups-list" class="groups-list"></div>
-    </div>
-  `;
-
-	const patternInput = container.querySelector("#pattern-input");
-	const flagsInput = container.querySelector("#flags-input");
-	const testBox = container.querySelector("#test-box");
-	const testHighlight = container.querySelector("#test-highlight");
-	const testGutter = container.querySelector("#test-gutter");
-	const matchCount = container.querySelector("#match-count");
-	const groupsSection = container.querySelector("#groups-section");
-	const groupsList = container.querySelector("#groups-list");
-
-	function escapeHtml(s) {
-		return s.replace(/&/g, "&").replace(/</g, "<").replace(/>/g, ">");
-	}
-
-	function renderGutter(textarea, gutter) {
-		const lineCount = Math.max(1, textarea.value.split("\n").length);
-		let lines = "";
-		for (let i = 1; i <= lineCount; i++) lines += `${i}\n`;
-		gutter.textContent = lines;
-	}
-
-	function syncScroll(textarea, highlightLayer, gutter) {
-		highlightLayer.style.transform = `translate(${-textarea.scrollLeft}px, ${-textarea.scrollTop}px)`;
-		gutter.scrollTop = textarea.scrollTop;
-	}
-
-	function highlightMatches(text, regex) {
-		if (!text || !regex) return escapeHtml(text);
-
-		const globalRegex = new RegExp(
-			regex.source,
-			regex.flags + (regex.flags.includes("g") ? "" : "g"),
-		);
-		const matches = [...text.matchAll(globalRegex)];
-		let result = "";
-		let lastIndex = 0;
-
-		for (const match of matches) {
-			const matchStart = match.index ?? 0;
-			const matchEnd = matchStart + match[0].length;
-
-			if (matchStart > lastIndex) {
-				result += escapeHtml(text.slice(lastIndex, matchStart));
-			}
-			result += `<span class="tok-match">${escapeHtml(text.slice(matchStart, matchEnd))}</span>`;
-			lastIndex = matchEnd;
-
-			if (!regex.flags.includes("g")) break;
+	function findMatches(regex, value) {
+		if (!regex.global) {
+			const one = regex.exec(value);
+			return one ? [one] : [];
 		}
-
-		if (lastIndex < text.length) {
-			result += escapeHtml(text.slice(lastIndex));
+		const found = [];
+		for (const match of value.matchAll(regex)) {
+			found.push(match);
+			if (found.length === MAX_MATCHES) break;
 		}
-
-		return result || escapeHtml(text);
-	}
-
-	function updateGroups(match) {
-		if (!match || match.length <= 1) {
-			groupsSection.style.display = "none";
-			return;
-		}
-
-		groupsSection.style.display = "block";
-		groupsList.innerHTML = match
-			.slice(1)
-			.map(
-				(group, i) => `
-			<div class="group-item">
-				<span class="group-number">$${i + 1}</span>
-				<span class="group-value">${escapeHtml(group ?? "")}</span>
-			</div>
-		`,
-			)
-			.join("");
+		return found;
 	}
 
 	function update() {
-		const pattern = patternInput.value;
-		const flags = flagsInput.value;
-		const testStr = testBox.value;
-
-		if (!pattern) {
-			testHighlight.innerHTML = `${escapeHtml(testStr)}\n`;
-			matchCount.textContent = "";
-			groupsSection.style.display = "none";
-			patternInput.style.borderColor = "";
-			testBox.style.borderColor = "";
-			renderGutter(testBox, testGutter);
-			syncScroll(testBox, testHighlight, testGutter);
-			return;
-		}
-
-		try {
-			const regex = new RegExp(pattern, flags);
-			patternInput.style.borderColor = "";
-
-			// testHighlight.innerHTML = highlightMatches(testStr, regex) + "\n";
-			testHighlight.innerHTML = `${highlightMatches(testStr, regex)}\n`;
-
-			const globalRegex = new RegExp(
-				pattern,
-				flags + (flags.includes("g") ? "" : "g"),
-			);
-			const matches = [...testStr.matchAll(globalRegex)];
-
-			matchCount.textContent =
-				matches.length === 0
-					? " (no matches)"
-					: ` (${matches.length} match${matches.length !== 1 ? "es" : ""})`;
-
-			if (matches.length > 0) {
-				updateGroups(matches[0]);
-			} else {
-				groupsSection.style.display = "none";
+		const value = text.value;
+		let matches = [];
+		let error = "";
+		if (pattern.value) {
+			try {
+				matches = findMatches(
+					new RegExp(pattern.value, [...flags].join("")),
+					value,
+				);
+			} catch (err) {
+				error = err.message;
 			}
-		} catch {
-			patternInput.style.borderColor = "var(--danger)";
-			testHighlight.innerHTML = `${escapeHtml(testStr)}\n`;
-			matchCount.textContent = "";
-			groupsSection.style.display = "none";
 		}
+		$("pattern-error").textContent = error;
+		$("pattern-error").hidden = !error;
 
-		renderGutter(testBox, testGutter);
-		syncScroll(testBox, testHighlight, testGutter);
+		let html = "";
+		let last = 0;
+		for (const m of matches) {
+			if (!m[0]) continue;
+			html += `${escapeHtml(value.slice(last, m.index))}<mark>${escapeHtml(m[0])}</mark>`;
+			last = m.index + m[0].length;
+		}
+		// The extra newline keeps the backdrop as tall as the textarea's content.
+		marks.innerHTML = `${html}${escapeHtml(value.slice(last))}\n`;
+
+		const n = matches.length;
+		$("count").textContent =
+			`${n}${n === MAX_MATCHES ? "+" : ""} match${n === 1 ? "" : "es"}`;
+		$("rows").innerHTML = matches
+			.map((m) => {
+				const groups = m
+					.slice(1)
+					.map(
+						(g, i) =>
+							`<div class="regex-group">$${i + 1}: ${escapeHtml(g ?? "")}</div>`,
+					)
+					.join("");
+				return `<tr><td>${escapeHtml(m[0])}${groups}</td><td>${m.index}-${m.index + m[0].length}</td></tr>`;
+			})
+			.join("");
+		marks.scrollTop = text.scrollTop;
 	}
 
-	patternInput.addEventListener("input", update);
-	flagsInput.addEventListener("input", update);
-	testBox.addEventListener("input", update);
-	testBox.addEventListener("scroll", () =>
-		syncScroll(testBox, testHighlight, testGutter),
-	);
+	pattern.addEventListener("input", update);
+	text.addEventListener("input", update);
+	text.addEventListener("scroll", () => {
+		marks.scrollTop = text.scrollTop;
+	});
+	for (const button of container.querySelectorAll("[data-flag]")) {
+		button.addEventListener("click", () => {
+			const { flag } = button.dataset;
+			if (!flags.delete(flag)) flags.add(flag);
+			button.setAttribute("aria-pressed", String(flags.has(flag)));
+			update();
+		});
+	}
+	$("cheat-btn").addEventListener("click", () => {
+		const show = $("cheats").hidden;
+		$("cheats").hidden = !show;
+		$("results").hidden = show;
+		$("cheat-btn").setAttribute("aria-expanded", String(show));
+	});
+	$("copy-btn").addEventListener("click", async () => {
+		await navigator.clipboard.writeText(pattern.value);
+		$("copy-btn").textContent = "Copied";
+		setTimeout(() => {
+			$("copy-btn").textContent = "Copy pattern";
+		}, 1500);
+	});
 
 	update();
 }
 
 export async function unmount() {}
-

@@ -24,27 +24,6 @@ function sniffImageMime(bytes) {
 	return null;
 }
 
-function formatBytes(n) {
-	if (n < 1024) return `${n} B`;
-	if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-	return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function imageLabel(mime) {
-	const label = mime.replace("image/", "").toUpperCase();
-	return `${label} Image`;
-}
-
-function loadImageDimensions(url) {
-	return new Promise((resolve) => {
-		const img = new Image();
-		img.onload = () =>
-			resolve({ width: img.naturalWidth, height: img.naturalHeight });
-		img.onerror = () => resolve(null);
-		img.src = url;
-	});
-}
-
 let wasmExports = null;
 
 async function loadWasm() {
@@ -79,244 +58,134 @@ function decodeBytes(exports, base64Bytes) {
 
 export async function mount(container) {
 	container.innerHTML = `
-    <div class="tabs" role="tablist">
-      <button type="button" class="tab is-active" data-mode="encode" role="tab" aria-selected="true">Encode</button>
-      <button type="button" class="tab" data-mode="decode" role="tab" aria-selected="false">Decode</button>
-    </div>
+		<div class="workspace">
+			<section class="pane">
+				<h2><label for="text-input">Text</label></h2>
+				<textarea id="text-input" class="field mono" spellcheck="false"></textarea>
+				<img id="preview" class="b64-preview" alt="Image preview" hidden>
+				<p class="pane-note" id="text-note" role="status"></p>
+			</section>
+			<section class="pane">
+				<h2><label for="b64-input">Base64</label></h2>
+				<textarea id="b64-input" class="field mono" spellcheck="false"></textarea>
+				<p class="pane-note" id="b64-note" role="status"></p>
+			</section>
+		</div>
+		<div class="actionbar">
+			<button type="button" class="btn" data-mode="encode">Encode</button>
+			<button type="button" class="btn" data-mode="decode">Decode</button>
+			<label class="btn">Choose a file<input type="file" class="visually-hidden"></label>
+			<button type="button" class="btn" id="copy-btn">Copy result</button>
+		</div>`;
 
-    <div class="field-group">
-      <label class="field-label" for="text-input">Input String</label>
-      <textarea id="text-input" class="textarea textarea-mono" rows="6" placeholder="Paste raw text or base64 here..."></textarea>
-    </div>
-
-    <div class="actions-row">
-      <label class="btn btn-secondary btn-file">
-        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M12 16V4"></path>
-          <polyline points="7 9 12 4 17 9"></polyline>
-          <path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"></path>
-        </svg>
-        <span id="file-label">Or upload file...</span>
-        <input type="file" id="file-input" class="visually-hidden" />
-      </label>
-
-      <div class="actions-row__right">
-        <span class="status-line"><span class="status-dot status-dot--success" id="status-dot"></span><span id="status">Ready</span></span>
-        <button id="run-btn" type="button" class="btn btn-primary">Run Translation</button>
-        <button id="copy-btn" type="button" class="btn btn-secondary" disabled>Copy output</button>
-      </div>
-    </div>
-
-    <div class="field-group" id="preview-group" hidden>
-      <span class="field-label">Source Image Preview</span>
-      <div class="preview-card">
-        <div class="preview-thumb" id="preview-thumb">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-            <rect x="3" y="4" width="18" height="16" rx="2"></rect>
-            <circle cx="9" cy="10" r="1.5"></circle>
-            <path d="M21 16l-5-5-4 4-2-2-5 5"></path>
-          </svg>
-        </div>
-        <div class="preview-meta">
-          <p class="preview-filename" id="preview-filename"></p>
-          <p class="preview-details" id="preview-details"></p>
-          <p class="preview-status" id="preview-status" hidden>
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-              <polyline points="20 6 9 17 4 12"></polyline>
-            </svg>
-            <span id="preview-status-text"></span>
-          </p>
-        </div>
-      </div>
-    </div>
-
-    <div class="field-group">
-      <label class="field-label" for="text-output">Output Result</label>
-      <textarea id="text-output" class="textarea textarea-mono" rows="6" readonly placeholder="Output will appear here after clicking Run..."></textarea>
-      <div class="image-preview" id="image-preview"></div>
-    </div>
-  `;
-
-	const tabs = container.querySelectorAll(".tab");
-	const textInput = container.querySelector("#text-input");
-	const fileInput = container.querySelector("#file-input");
-	const fileLabel = container.querySelector("#file-label");
-	const runBtn = container.querySelector("#run-btn");
+	const textBox = container.querySelector("#text-input");
+	const b64Box = container.querySelector("#b64-input");
+	const textNote = container.querySelector("#text-note");
+	const b64Note = container.querySelector("#b64-note");
+	const preview = container.querySelector("#preview");
+	const fileInput = container.querySelector('input[type="file"]');
 	const copyBtn = container.querySelector("#copy-btn");
-	const status = container.querySelector("#status");
-	const statusDot = container.querySelector("#status-dot");
-	const textOutput = container.querySelector("#text-output");
-	const imagePreview = container.querySelector("#image-preview");
-
-	const previewGroup = container.querySelector("#preview-group");
-	const previewThumb = container.querySelector("#preview-thumb");
-	const previewFilename = container.querySelector("#preview-filename");
-	const previewDetails = container.querySelector("#preview-details");
-	const previewStatus = container.querySelector("#preview-status");
-	const previewStatusText = container.querySelector("#preview-status-text");
+	const modeButtons = container.querySelectorAll("[data-mode]");
 
 	let mode = "encode";
-	let pendingFile = null;
-	let pendingFileBytes = null;
-	let lastUrl = null;
-	let previewUrl = null;
+	let fileBytes = null;
+	let run = 0;
 
-	function setStatus(text, variant) {
-		status.textContent = text;
-		statusDot.className = "status-dot";
-		status.className = "";
-		if (variant) statusDot.classList.add(`status-dot--${variant}`);
-		if (variant === "error") status.classList.add("status-text--error");
+	const plural = (n, word) =>
+		`${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
+
+	function showPreview(bytes) {
+		if (preview.src) URL.revokeObjectURL(preview.src);
+		preview.removeAttribute("src");
+		const mime = bytes && sniffImageMime(bytes);
+		preview.hidden = !mime;
+		if (mime)
+			preview.src = URL.createObjectURL(new Blob([bytes], { type: mime }));
+	}
+
+	function setError(note, message) {
+		note.textContent = message;
+		note.classList.toggle("error", Boolean(message));
+	}
+
+	// The left pane is the source when encoding, the right one when decoding.
+	async function convert() {
+		const current = ++run;
+		setError(textNote, "");
+		setError(b64Note, "");
+		try {
+			const wasm = await loadWasm();
+			if (current !== run) return;
+			if (mode === "encode") {
+				const bytes = fileBytes ?? new TextEncoder().encode(textBox.value);
+				b64Box.value = new TextDecoder().decode(encodeBytes(wasm, bytes));
+				textNote.textContent = plural(bytes.length, "byte");
+				b64Note.textContent = plural(b64Box.value.length, "character");
+				showPreview(fileBytes);
+			} else {
+				const source = b64Box.value.trim().replace(/^data:[^,]*,/, "");
+				b64Note.textContent = plural(source.length, "character");
+				const decoded = decodeBytes(wasm, new TextEncoder().encode(source));
+				try {
+					textBox.value = new TextDecoder("utf-8", { fatal: true }).decode(
+						decoded,
+					);
+					textNote.textContent = plural(decoded.length, "byte");
+				} catch {
+					textBox.value = "";
+					textNote.textContent = `${plural(decoded.length, "byte")}, not readable as text`;
+				}
+				showPreview(decoded);
+			}
+		} catch (err) {
+			console.error(err);
+			(mode === "encode" ? b64Box : textBox).value = "";
+			showPreview(null);
+			setError(mode === "encode" ? textNote : b64Note, err.message);
+		}
 	}
 
 	function setMode(next) {
 		mode = next;
-		tabs.forEach((tab) => {
-			const isActive = tab.dataset.mode === mode;
-			tab.classList.toggle("is-active", isActive);
-			tab.setAttribute("aria-selected", String(isActive));
-		});
-		textInput.placeholder =
-			mode === "encode"
-				? "Paste raw text or base64 here..."
-				: "Paste base64 to decode here...";
-		fileLabel.textContent =
-			mode === "encode" && pendingFile
-				? `Replace image file (${pendingFile.name})`
-				: "Or upload file...";
-	}
-
-	tabs.forEach((tab) => {
-		tab.addEventListener("click", () => setMode(tab.dataset.mode));
-	});
-
-	function hidePreviewCard() {
-		previewGroup.hidden = true;
-		if (previewUrl) {
-			URL.revokeObjectURL(previewUrl);
-			previewUrl = null;
+		for (const b of modeButtons) {
+			b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
 		}
-		previewThumb.innerHTML = `
-      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="3" y="4" width="18" height="16" rx="2"></rect>
-        <circle cx="9" cy="10" r="1.5"></circle>
-        <path d="M21 16l-5-5-4 4-2-2-5 5"></path>
-      </svg>
-    `;
-		previewStatus.hidden = true;
+		convert();
 	}
 
-	async function showPreviewCard(file, bytes, mime) {
-		previewGroup.hidden = false;
-		previewFilename.textContent = file.name;
-
-		if (previewUrl) URL.revokeObjectURL(previewUrl);
-		previewUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
-		previewThumb.innerHTML = `<img src="${previewUrl}" alt="" />`;
-
-		const dims = await loadImageDimensions(previewUrl);
-		const dimsText = dims ? `${dims.width} × ${dims.height} pixels • ` : "";
-		previewDetails.textContent = `${imageLabel(mime)} • ${dimsText}${formatBytes(bytes.length)}`;
-		previewStatus.hidden = true;
+	for (const b of modeButtons) {
+		b.addEventListener("click", () => setMode(b.dataset.mode));
 	}
-
+	textBox.addEventListener("input", () => {
+		fileBytes = null;
+		if (mode === "encode") convert();
+		else setMode("encode");
+	});
+	b64Box.addEventListener("input", () => {
+		fileBytes = null;
+		if (mode === "decode") convert();
+		else setMode("decode");
+	});
 	fileInput.addEventListener("change", async () => {
 		const file = fileInput.files?.[0];
-		if (!file) {
-			pendingFile = null;
-			pendingFileBytes = null;
-			hidePreviewCard();
-			fileLabel.textContent = "Or upload file...";
-			return;
-		}
-		pendingFile = file;
-		pendingFileBytes = new Uint8Array(await file.arrayBuffer());
-		textInput.value = "";
-		textInput.placeholder = `Using file: ${file.name} (${pendingFileBytes.length} bytes)`;
-		fileLabel.textContent =
-			mode === "encode"
-				? `Replace image file (${file.name})`
-				: `Using file: ${file.name}`;
-
-		const mime = sniffImageMime(pendingFileBytes);
-		if (mode === "encode" && mime) {
-			await showPreviewCard(file, pendingFileBytes, mime);
+		if (!file) return;
+		const bytes = new Uint8Array(await file.arrayBuffer());
+		fileInput.value = "";
+		if (mode === "encode") {
+			fileBytes = bytes;
+			textBox.value = `(file: ${file.name})`;
 		} else {
-			hidePreviewCard();
+			b64Box.value = new TextDecoder().decode(bytes);
 		}
+		convert();
 	});
-
-	textInput.addEventListener("input", () => {
-		pendingFile = null;
-		pendingFileBytes = null;
-		fileLabel.textContent = "Or upload file...";
-		hidePreviewCard();
-	});
-
-	function clearOutput() {
-		textOutput.value = "";
-		imagePreview.innerHTML = "";
-		copyBtn.disabled = true;
-		if (lastUrl) {
-			URL.revokeObjectURL(lastUrl);
-			lastUrl = null;
-		}
-	}
-
-	runBtn.addEventListener("click", async () => {
-		clearOutput();
-		setStatus("Loading WASM module...", "busy");
-		try {
-			const exports = await loadWasm();
-
-			if (mode === "encode") {
-				const bytes =
-					pendingFileBytes ?? new TextEncoder().encode(textInput.value);
-				setStatus("Encoding...", "busy");
-				const encoded = encodeBytes(exports, bytes);
-				textOutput.value = new TextDecoder().decode(encoded);
-				copyBtn.disabled = false;
-
-				if (pendingFile) {
-					previewStatus.hidden = false;
-					previewStatusText.textContent =
-						"Base64 data URI is properly synced and ready to copy.";
-				}
-				setStatus(`Done (${encoded.length} chars)`, "success");
-			} else {
-				const raw = pendingFileBytes
-					? new TextDecoder().decode(pendingFileBytes)
-					: textInput.value;
-				const base64Bytes = new TextEncoder().encode(raw.trim());
-				setStatus("Decoding...", "busy");
-				const decoded = decodeBytes(exports, base64Bytes);
-
-				const mime = sniffImageMime(decoded);
-				if (mime) {
-					lastUrl = URL.createObjectURL(new Blob([decoded], { type: mime }));
-					imagePreview.innerHTML = `<img src="${lastUrl}" alt="Decoded image" />`;
-					textOutput.value = `(${decoded.length} bytes decoded - detected ${mime}, shown below)`;
-				} else {
-					try {
-						textOutput.value = new TextDecoder("utf-8", { fatal: true }).decode(
-							decoded,
-						);
-					} catch {
-						textOutput.value = `(${decoded.length} bytes decoded - not valid UTF-8 text)`;
-					}
-				}
-				copyBtn.disabled = false;
-				setStatus(`Done (${decoded.length} bytes)`, "success");
-			}
-		} catch (err) {
-			console.error(err);
-			setStatus(`Error: ${err.message}`, "error");
-		}
-	});
-
 	copyBtn.addEventListener("click", async () => {
-		await navigator.clipboard.writeText(textOutput.value);
-		setStatus("Copied to clipboard.", "success");
+		const out = mode === "encode" ? b64Box : textBox;
+		await navigator.clipboard.writeText(out.value);
+		copyBtn.textContent = "Copied";
+		setTimeout(() => {
+			copyBtn.textContent = "Copy result";
+		}, 1500);
 	});
 
 	setMode("encode");

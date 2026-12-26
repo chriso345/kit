@@ -6,10 +6,15 @@ const tools = @import("tools.zig");
 const required_zig_version = "0.17.0";
 
 const Manifest = struct {
+    @"$schema": ?[]const u8 = null,
+    hidden: bool = false,
     id: []const u8,
     name: []const u8,
     description: []const u8,
     version: []const u8,
+    intro: []const u8,
+    icon: []const u8,
+    tags: []const []const u8 = &.{},
     build: BuildConfig = .{},
 };
 
@@ -43,6 +48,7 @@ pub fn build(b: *std.Build) !void {
     clean_cache.setName("clean zig-cache");
     clean_step.dependOn(&clean_cache.step);
 
+    // TODO: Have a way for this to be automatic from manifest/registry without needing tools.zig
     inline for (tools.tools) |tool| {
         tool.add(b, tools_step);
         tool.clean(b, clean_step);
@@ -135,10 +141,17 @@ pub fn build(b: *std.Build) !void {
             }
         }
 
+        if (manifest.hidden)
+            continue;
+
+        // A tool.css next to tool.js is picked up and loaded by app.js.
+        const has_css = if (tool_dir.access(io, "tool.css", .{})) true else |_| false;
+
         try appendRegistryEntry(
             allocator,
             &registry,
             manifest,
+            has_css,
         );
     }
 
@@ -207,22 +220,22 @@ fn appendRegistryEntry(
     allocator: std.mem.Allocator,
     registry: *std.ArrayList(u8),
     manifest: Manifest,
+    has_css: bool,
 ) !void {
+    // JSON is valid JavaScript, and takes care of escaping.
     const entry = try std.fmt.allocPrint(
         allocator,
-        \\  {{
-        \\    id: "{s}",
-        \\    name: "{s}",
-        \\    description: "{s}",
-        \\    version: "{s}"
-        \\  }},
-    ,
-        .{
-            manifest.id,
-            manifest.name,
-            manifest.description,
-            manifest.version,
-        },
+        "  {f},\n",
+        .{std.json.fmt(.{
+            .id = manifest.id,
+            .name = manifest.name,
+            .description = manifest.description,
+            .version = manifest.version,
+            .intro = manifest.intro,
+            .icon = manifest.icon,
+            .tags = manifest.tags,
+            .css = has_css,
+        }, .{})},
     );
     defer allocator.free(entry);
 

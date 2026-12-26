@@ -1,0 +1,115 @@
+.workspace.gif {
+	grid-template-columns: minmax(0, 1fr) 400px;
+}
+
+.gif-stage {
+	position: relative;
+	display: grid;
+	place-items: center;
+	flex: 1;
+	min-height: 300px;
+	background: var(--media-bg);
+	overflow: hidden;
+}
+.gif-stage video,
+.gif-stage img {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	object-fit: contain;
+}
+.gif-stage button {
+	position: relative;
+	min-height: 39px;
+	padding: 0 18px;
+	border: 0;
+	border-radius: 4px;
+	background: #fff;
+	color: #171717;
+	font-size: 15px;
+	font-weight: 600;
+	cursor: pointer;
+}
+.gif-stage img:not([hidden]) ~ button {
+	align-self: end;
+	margin-bottom: 16px;
+}
+
+.gif-strip {
+	position: relative;
+	display: grid;
+	grid-template-columns: repeat(10, 1fr);
+	height: 48px;
+	border: 2px solid var(--line);
+	background: var(--field);
+	touch-action: none;
+	cursor: ew-resize;
+}
+.gif-strip span {
+	position: relative;
+	z-index: 1;
+	border-right: 2px solid var(--line);
+	pointer-events: none;
+}
+.gif-strip i {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	background: var(--accent);
+}
+
+.gif-output {
+	gap: 10px;
+}
+.gif-output label {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+	font-size: 14px;
+	font-weight: 600;
+}
+.gif-output .field {
+	min-height: 38px;
+	padding: 6px 12px;
+	font-size: 14px;
+	font-weight: 600;
+}
+.gif-output .btn {
+	min-height: 46px;
+	font-size: 16px;
+}
+.gif-output .pair {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	align-items: end;
+	gap: 10px;
+}
+#advanced-btn {
+	justify-content: flex-start;
+}
+#advanced {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+.gif-output label.check {
+	flex-direction: row;
+	align-items: center;
+	gap: 10px;
+	min-height: 30px;
+	font-weight: 400;
+}
+.gif-save {
+	display: flex;
+	gap: 8px;
+	margin-top: 4px;
+	padding-top: 12px;
+	border-top: 1px solid var(--line);
+}
+.gif-save input {
+	flex: 1;
+	min-width: 0;
+	min-height: 46px;
+}
