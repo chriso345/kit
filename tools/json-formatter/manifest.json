@@ -1,7 +1,8 @@
 {
-	"id": "json-formatter",
-	"name": "JSON Formatter",
-	"description": "Validate, pretty-print, and minify JSON.",
-	"version": "1",
-	"build": {}
+  "$schema": "../../tool.schema.json",
+  "id": "json-formatter",
+  "name": "JSON Formatter",
+  "description": "Validate, pretty-print, and minify JSON.",
+  "version": "1",
+  "build": {}
 }

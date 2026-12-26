@@ -3,7 +3,7 @@ const builtin = @import("builtin");
 
 const tools = @import("tools.zig");
 
-const required_zig_version = "0.16.0";
+const required_zig_version = "0.17.0";
 
 const Manifest = struct {
     id: []const u8,
@@ -187,7 +187,8 @@ pub fn build(b: *std.Build) !void {
 fn verifyZigVersion() void {
     const actual = builtin.zig_version;
 
-    if (actual.major != 0 or actual.minor != 16 or actual.patch != 0) {
+    // TODO: Be able to match with the string `required_zig_version` instead of hardcoding the version here.
+    if (actual.major != 0 or actual.minor != 17 or actual.patch != 0) {
         std.log.err(
             "requires Zig {s}, found {d}.{d}.{d}",
             .{
