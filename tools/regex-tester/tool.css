@@ -1,0 +1,56 @@
+.workspace.regex {
+	grid-template-columns: minmax(0, 1fr) 320px;
+}
+
+/* A transparent textarea sits over a copy of its text that carries the highlights. */
+.regex-editor {
+	position: relative;
+	flex: 1;
+	min-height: 320px;
+}
+
+.regex-editor pre,
+.regex-editor textarea {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	margin: 0;
+	padding: 16px;
+	border: 1px solid transparent;
+	white-space: pre-wrap;
+	overflow-wrap: break-word;
+	overflow-y: scroll;
+	letter-spacing: normal;
+}
+
+.regex-editor pre {
+	color: transparent;
+	background: var(--field);
+	border-radius: var(--radius);
+	scrollbar-color: transparent transparent;
+}
+
+.regex-editor textarea.field {
+	min-height: 0;
+	resize: none;
+	background: transparent;
+	border-color: var(--line);
+}
+
+.regex-editor mark {
+	color: transparent;
+	background: var(--red);
+	box-shadow: 0 2px 0 var(--line);
+}
+
+:root[data-theme="dark"] .regex-editor mark {
+	background: var(--tint);
+	box-shadow: 0 2px 0 var(--accent);
+}
+
+.regex-group {
+	color: var(--text-muted);
+	font-family: var(--font-mono);
+	font-size: 12px;
+}

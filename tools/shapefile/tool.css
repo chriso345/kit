@@ -1,0 +1,85 @@
+.workspace.shp {
+	grid-template-columns: minmax(0, 1fr) 320px;
+}
+
+.shp-map {
+	position: relative;
+	aspect-ratio: 5 / 3;
+	max-height: 70vh;
+	background: var(--map-bg);
+	border: 2px solid var(--line);
+}
+
+.shp-map #map {
+	width: 100%;
+	height: 100%;
+	touch-action: none;
+	user-select: none;
+	cursor: grab;
+}
+
+.shp-map #map:active {
+	cursor: grabbing;
+}
+
+.shp-map svg {
+	display: block;
+	width: 100%;
+	height: 100%;
+}
+
+.shp-map #hint {
+	position: absolute;
+	inset: 0;
+	display: grid;
+	place-items: center;
+	pointer-events: none;
+	color: var(--text-muted);
+}
+
+.shape {
+	stroke: var(--text);
+	stroke-width: 2.75;
+	stroke-linejoin: round;
+	vector-effect: non-scaling-stroke;
+	cursor: pointer;
+}
+
+.shape-polygon {
+	fill: var(--surface);
+}
+
+.shape-line {
+	fill: none;
+}
+
+.shape-point {
+	fill: var(--surface);
+}
+
+.shape-polygon.is-selected,
+.shape-point.is-selected {
+	fill: var(--accent);
+}
+
+.shape-line.is-selected {
+	stroke: var(--accent);
+	stroke-width: 5;
+}
+
+.shp-table {
+	max-height: 50vh;
+	overflow: auto;
+}
+
+.shp-table tbody tr {
+	cursor: pointer;
+}
+
+.shp-table tr.is-selected {
+	background: var(--accent);
+}
+
+:root[data-theme="dark"] .shp-table tr.is-selected {
+	background: var(--tint);
+}
