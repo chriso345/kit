@@ -23,6 +23,17 @@
 	min-width: 120px;
 	min-height: 52px;
 	font-size: 16px;
+	justify-content: space-between;
+}
+.tags > .btn .arrow {
+	font-size: 12px;
+	line-height: 1;
+	margin-left: 8px;
+	transition: transform 0.2s;
+	transform-origin: center;
+}
+.tags > .btn[aria-expanded="true"] .arrow {
+	transform: rotate(180deg);
 }
 
 .tag-menu {

@@ -87,9 +87,20 @@
 	gap: 10px;
 }
 #advanced-btn {
-	justify-content: flex-start;
+	justify-content: space-between;
+	align-items: center;
+	width: 100%;
 }
-#advanced {
+#advanced-btn .arrow {
+	font-size: 12px;
+	line-height: 1;
+	transition: transform 0.2s;
+	transform-origin: center;
+}
+#advanced-btn[aria-expanded="true"] .arrow {
+	transform: rotate(180deg);
+}
+#advanced:not([hidden]) {
 	display: flex;
 	flex-direction: column;
 	gap: 10px;
