@@ -135,7 +135,7 @@ function renderHome() {
 		button.setAttribute("aria-expanded", String(open));
 	};
 	const syncTags = () => {
-		button.textContent = `Tags: ${activeTag ?? "All"} v`;
+		button.innerHTML = `Tags: ${escapeHtml(activeTag ?? "All")}<span class="arrow">▼</span>`;
 		for (const item of menu.children) {
 			item.setAttribute(
 				"aria-pressed",

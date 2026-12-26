@@ -67,7 +67,7 @@ export async function mount(container) {
 					["-1", "Once"],
 					["2", "3 times"],
 				])}</select></label>
-				<button type="button" class="btn" id="advanced-btn" aria-expanded="false" aria-controls="advanced">Advanced options v</button>
+				<button type="button" class="btn" id="advanced-btn" aria-expanded="false" aria-controls="advanced">Advanced options<span class="arrow">▼</span></button>
 				<div id="advanced" hidden>
 					<div class="pair">
 						<label>Start (s)<input id="start" class="field" type="number" min="0" step="0.1" value="0"></label>
@@ -282,10 +282,9 @@ export async function mount(container) {
 	});
 
 	$("advanced-btn").addEventListener("click", () => {
-		const open = $("advanced").hidden;
-		$("advanced").hidden = !open;
-		$("advanced-btn").setAttribute("aria-expanded", String(open));
-		$("advanced-btn").textContent = `Advanced options ${open ? "^" : "v"}`;
+		const expanded = $("advanced-btn").getAttribute("aria-expanded") === "true";
+		$("advanced").hidden = expanded;
+		$("advanced-btn").setAttribute("aria-expanded", String(!expanded));
 	});
 
 	$("preset").addEventListener("change", () => {

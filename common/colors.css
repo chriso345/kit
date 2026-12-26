@@ -1,0 +1,83 @@
+:root {
+	color-scheme: light;
+	--bg: #ffffff;
+	--chrome: #ffffff;
+	--surface: #ffffff;
+	--field: #ffffff;
+	--button: #ffffff;
+	--button-hover: #f1f1ee;
+	--text: #171717;
+	--text-muted: #5c5c58;
+	--line: #171717;
+	--line-soft: #cccccc;
+	--primary-bg: #171717;
+	--primary-fg: #ffffff;
+	--map-bg: #e9eef4;
+	--media-bg: #222222;
+	--danger: #a32b1c;
+
+	--green: #a8c4ae;
+	--yellow: #e6cf8b;
+	--red: #deb0a3;
+	--lavender: #bbb5d1;
+	--neutral: #d8d8d3;
+}
+
+:root[data-theme="dark"] {
+	color-scheme: dark;
+	--bg: #1f1f1d;
+	--chrome: #191917;
+	--surface: #272725;
+	--field: #181816;
+	--button: #30312c;
+	--button-hover: #3a3b35;
+	--text: #e3e3da;
+	--text-muted: #a9a9a1;
+	--line: #40403e;
+	--line-soft: #40403e;
+	--primary-bg: #e4e3db;
+	--primary-fg: #191917;
+	--map-bg: #181c20;
+	--media-bg: #111110;
+	--danger: #f09a8c;
+
+	--green: #9ab7a1;
+	--yellow: #d5c07f;
+	--red: #dca395;
+	--lavender: #b0aad0;
+	--neutral: #a9a9a1;
+}
+
+/* Accent + its band/card tint, chosen with data-accent="..." */
+[data-accent] {
+	--accent: var(--neutral);
+	--tint: var(--accent);
+}
+[data-accent="green"] {
+	--accent: var(--green);
+}
+[data-accent="yellow"] {
+	--accent: var(--yellow);
+}
+[data-accent="red"] {
+	--accent: var(--red);
+}
+[data-accent="lavender"] {
+	--accent: var(--lavender);
+}
+
+:root[data-theme="dark"] [data-accent] {
+	--tint: #2b2b28;
+}
+:root[data-theme="dark"] [data-accent="green"] {
+	--tint: #222c24;
+}
+:root[data-theme="dark"] [data-accent="yellow"] {
+	--tint: #2c2920;
+}
+:root[data-theme="dark"] [data-accent="red"] {
+	--tint: #2f2420;
+}
+:root[data-theme="dark"] [data-accent="lavender"] {
+	--tint: #282631;
+}
