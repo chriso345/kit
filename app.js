@@ -1,7 +1,5 @@
 import { TOOLS } from "./tools/registry.js";
 
-const HIDDEN_FROM_GRID = new Set(["js-tool", "wasm-tool"]);
-
 const THEME_KEY = "kit-theme";
 const themeToggle = document.getElementById("theme-toggle");
 
@@ -26,152 +24,253 @@ themeToggle.addEventListener("click", () => {
 });
 
 const app = document.getElementById("app");
-const search = document.getElementById("tool-search");
-const headerCrumb = document.getElementById("header-crumb");
-const sourceLink = document.getElementById("source-link");
+const allTools = document.getElementById("all-tools");
+const footer = document.querySelector(".site-footer");
+
+// Tags with a colour of their own, in menu order. Others are listed A-Z after.
+const TAG_ACCENTS = {
+	Convert: "yellow",
+	Code: "red",
+	Media: "lavender",
+	Files: "green",
+};
+const MAX_CARD_TAGS = 3;
+const SHOW_COUNT_ABOVE = 12;
+
+const visibleTools = TOOLS.sort((a, b) => a.name.localeCompare(b.name));
 
 let activeTool = null;
-
-function setCrumb(text) {
-	if (text) {
-		headerCrumb.textContent = text;
-		headerCrumb.hidden = false;
-	} else {
-		headerCrumb.hidden = true;
-	}
-}
-
-function setSourceLink(toolId) {
-	var baseUrl = "https://github.com/chriso345/kit/";
-
-	if (toolId) {
-		baseUrl += `tree/master/tools/${toolId}`;
-	}
-
-	sourceLink.href = baseUrl;
-}
+let routeToken = 0;
+let query = "";
+let activeTag = null;
 
 function escapeHtml(s) {
-	return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+	return String(s)
+		.replace(/&/g, "&amp;")
+		.replace(/</g, "&lt;")
+		.replace(/>/g, "&gt;")
+		.replace(/"/g, "&quot;");
 }
 
-function renderHome(filter = "") {
-	setCrumb(null);
-	setSourceLink(null);
+const accentOf = (tag) => TAG_ACCENTS[tag] ?? "neutral";
 
-	const q = filter.trim().toLowerCase();
-	const visible = TOOLS.filter(
-		(t) =>
-			!HIDDEN_FROM_GRID.has(t.id) &&
-			(t.name.toLowerCase().includes(q) ||
-				t.description.toLowerCase().includes(q)),
-	);
+function tagHtml(tag) {
+	const dot = TAG_ACCENTS[tag]
+		? `<i class="dot" data-accent="${TAG_ACCENTS[tag]}"></i>`
+		: "";
+	return `<span>${dot}${escapeHtml(tag)}</span>`;
+}
 
-	const cards = visible
-		.map(
-			(t) => `
-        <li>
-          <a class="tool-card" href="#/${t.id}">
-            <div class="tool-card__top">
-              <h3 class="tool-card__name">${escapeHtml(t.name)}</h3>
-              <span class="badge">v${escapeHtml(t.version)}</span>
-            </div>
-            <p class="tool-card__desc">${escapeHtml(t.description)}</p>
-            <span class="tool-card__link">
-              Open tool
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                <line x1="5" y1="12" x2="19" y2="12"></line>
-                <polyline points="12 5 19 12 12 19"></polyline>
-              </svg>
-            </span>
-          </a>
-        </li>
-      `,
+function cardHtml(t) {
+	const extra = t.tags.length - MAX_CARD_TAGS;
+	return `
+		<li>
+			<a class="tool-card" href="#/${t.id}" data-accent="${accentOf(t.tags[0])}">
+				<div class="tool-card__art">
+					<span class="tool-icon" aria-hidden="true">${escapeHtml(t.icon)}</span>
+					<span class="badge">v${escapeHtml(t.version)}</span>
+				</div>
+				<div class="tool-card__body">
+					<h2 class="tool-card__name">${escapeHtml(t.name)}</h2>
+					<p class="tool-card__desc">${escapeHtml(t.description)}</p>
+					<div class="tool-card__tags">
+						${t.tags.slice(0, MAX_CARD_TAGS).map(tagHtml).join("")}
+						${extra > 0 ? `<span class="badge">+${extra}</span>` : ""}
+					</div>
+				</div>
+			</a>
+		</li>`;
+}
+
+function renderCards() {
+	const q = query.trim().toLowerCase();
+	const cards = visibleTools
+		.filter(
+			(t) =>
+				(!activeTag || t.tags.includes(activeTag)) &&
+				`${t.name} ${t.description} ${t.tags.join(" ")}`
+					.toLowerCase()
+					.includes(q),
 		)
+		.map(cardHtml)
 		.join("");
+	app.querySelector(".tool-grid").innerHTML =
+		cards || '<li class="empty-state">No tools match your search.</li>';
+}
+
+function renderHome() {
+	const used = new Set(visibleTools.flatMap((t) => t.tags));
+	const tags = [
+		...Object.keys(TAG_ACCENTS).filter((t) => used.has(t)),
+		...[...used].filter((t) => !TAG_ACCENTS[t]).sort(),
+	];
+	const placeholder =
+		visibleTools.length > SHOW_COUNT_ABOVE
+			? `Search ${visibleTools.length} tools`
+			: "Search tools";
 
 	app.innerHTML = `
-    <h1 class="page-title">kit /</h1>
-    <ul class="tool-grid">
-      ${cards || '<li class="empty-state">No tools match your search.</li>'}
-    </ul>
-  `;
+		<div class="home">
+			<h1 class="visually-hidden">Tools</h1>
+			<div class="filters">
+				<input type="search" id="tool-search" class="field" placeholder="${placeholder}" aria-label="Search tools">
+				<div class="tags">
+					<button type="button" class="btn" id="tag-button" aria-expanded="false" aria-controls="tag-menu"></button>
+					<div class="tag-menu" id="tag-menu" hidden>
+						<button type="button" data-tag="">All</button>
+						${tags.map((t) => `<button type="button" data-tag="${escapeHtml(t)}">${tagHtml(t)}</button>`).join("")}
+					</div>
+				</div>
+			</div>
+			<ul class="tool-grid"></ul>
+		</div>`;
+
+	const search = app.querySelector("#tool-search");
+	const wrap = app.querySelector(".tags");
+	const button = app.querySelector("#tag-button");
+	const menu = app.querySelector("#tag-menu");
+
+	const setOpen = (open) => {
+		menu.hidden = !open;
+		button.setAttribute("aria-expanded", String(open));
+	};
+	const syncTags = () => {
+		button.textContent = `Tags: ${activeTag ?? "All"} v`;
+		for (const item of menu.children) {
+			item.setAttribute(
+				"aria-pressed",
+				String(item.dataset.tag === (activeTag ?? "")),
+			);
+		}
+	};
+
+	search.value = query;
+	search.addEventListener("input", () => {
+		query = search.value;
+		renderCards();
+	});
+	button.addEventListener("click", () => setOpen(menu.hidden));
+	menu.addEventListener("click", (e) => {
+		const item = e.target.closest("button");
+		if (!item) return;
+		activeTag = item.dataset.tag || null;
+		syncTags();
+		setOpen(false);
+		button.focus();
+		renderCards();
+	});
+	wrap.addEventListener("keydown", (e) => {
+		if (e.key === "Escape") {
+			setOpen(false);
+			button.focus();
+		}
+	});
+	wrap.addEventListener("focusout", (e) => {
+		// Safari does not focus clicked buttons, so ignore a null target.
+		if (e.relatedTarget && !wrap.contains(e.relatedTarget)) setOpen(false);
+	});
+	app.onclick = (e) => {
+		if (!wrap.contains(e.target)) setOpen(false);
+	};
+
+	syncTags();
+	renderCards();
 }
 
-async function renderTool(toolId) {
-	const tool = TOOLS.find((t) => t.id === toolId);
+// Adds a tool's stylesheet and resolves once it has applied, so the tool never
+// appears unstyled. A failed load is logged and the tool still mounts.
+function loadStylesheet(toolId) {
+	const link = document.createElement("link");
+	link.rel = "stylesheet";
+	link.href = `./tools/${toolId}/tool.css`;
+	const ready = new Promise((resolve) => {
+		link.onload = resolve;
+		link.onerror = () => {
+			console.error(`Could not load ${link.href}`);
+			resolve();
+		};
+	});
+	document.head.append(link);
+	return { link, ready };
+}
 
+async function unmountActive() {
+	const tool = activeTool;
+	activeTool = null;
+	if (!tool) return;
+	try {
+		await tool.unmount?.();
+	} catch (err) {
+		console.error("Error unmounting tool:", err);
+	}
+	tool.link?.remove();
+}
+
+async function renderTool(toolId, token) {
+	const tool = TOOLS.find((t) => t.id === toolId);
 	if (!tool) {
-		setCrumb(null);
-		app.innerHTML = `<p class="tool-error">Tool not found: ${escapeHtml(toolId)}</p>`;
+		app.innerHTML = `<p class="message error">Tool not found: ${escapeHtml(toolId)}</p>`;
 		return;
 	}
 
-	setCrumb(tool.name);
-	setSourceLink(toolId);
-
+	document.title = `${tool.name} - kit`;
 	app.innerHTML = `
-    <div class="tool-view-header">
-      <a href="#/" class="back-link">
-        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-          <line x1="19" y1="12" x2="5" y2="12"></line>
-          <polyline points="12 19 5 12 12 5"></polyline>
-        </svg>
-        Back to home
-      </a>
-      <h1 class="page-title">${escapeHtml(tool.name)}</h1>
-      <p class="page-subtitle">${escapeHtml(tool.description)}</p>
-    </div>
-    <div class="tool-panel" id="tool-mount">
-      <p class="tool-loading">Loading...</p>
-    </div>
-  `;
-
+		<div class="tool-view" data-accent="${accentOf(tool.tags[0])}">
+			<div class="tool-band">
+				<div>
+					<h1>${escapeHtml(tool.name)}</h1>
+					<p>${escapeHtml(tool.intro)}</p>
+				</div>
+				<span class="tool-icon" aria-hidden="true">${escapeHtml(tool.icon)}</span>
+			</div>
+			<div id="tool-mount"><p class="message">Loading...</p></div>
+		</div>`;
 	const mountPoint = document.getElementById("tool-mount");
+	const style = tool.css ? loadStylesheet(tool.id) : null;
 
 	try {
-		const mod = await import(`./tools/${tool.id}/tool.js`);
-		activeTool = { id: toolId, unmount: mod.unmount };
+		const [mod] = await Promise.all([
+			import(`./tools/${tool.id}/tool.js`),
+			style?.ready,
+		]);
+		// The person may have navigated away while this was loading.
+		if (token !== routeToken) {
+			style?.link.remove();
+			return;
+		}
+		activeTool = { unmount: mod.unmount, link: style?.link };
 		mountPoint.innerHTML = "";
 		await mod.mount(mountPoint);
 	} catch (err) {
 		console.error("Error mounting tool:", err);
-		mountPoint.innerHTML = `<p class="tool-error">Error loading tool: ${escapeHtml(err.message)}</p>`;
+		mountPoint.innerHTML = `<p class="message error">Error loading tool: ${escapeHtml(err.message)}</p>`;
 	}
-}
-
-function parseRoute() {
-	const hash = location.hash.replace(/^#\/?/, "");
-	return hash || null;
 }
 
 async function route() {
-	if (activeTool?.unmount) {
-		try {
-			await activeTool.unmount();
-		} catch (err) {
-			console.error("Error unmounting tool:", err);
-		}
-	}
-	activeTool = null;
+	const token = ++routeToken;
+	await unmountActive();
+	if (token !== routeToken) return;
 
-	const id = parseRoute();
+	const id = location.hash.replace(/^#\/?/, "") || null;
+	allTools.hidden = !id;
+	footer.hidden = Boolean(id);
+	app.onclick = null;
+	window.scrollTo(0, 0);
 
 	if (id) {
-		await renderTool(id);
+		app.focus();
+		await renderTool(id, token);
 	} else {
-		renderHome(search.value);
+		document.title = "kit";
+		renderHome();
+		app.focus();
 	}
-	app.focus();
 }
 
-search.addEventListener("input", () => {
-	if (!parseRoute()) renderHome(search.value);
-});
-
 window.addEventListener("keydown", (e) => {
-	const isShortcut = (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k";
-	if (isShortcut) {
+	const search = document.getElementById("tool-search");
+	if (search && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
 		e.preventDefault();
 		search.focus();
 		search.select();

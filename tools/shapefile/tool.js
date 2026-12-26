@@ -6,6 +6,7 @@ import {
 } from "./shapefile.js";
 
 const POINT_TYPES = new Set([1, 11, 21]);
+const MULTIPOINT_TYPES = new Set([8, 18, 28]);
 const POLYGON_TYPES = new Set([5, 15, 25]);
 
 function escapeHtml(s) {
@@ -16,7 +17,23 @@ function escapeHtml(s) {
 		.replace(/"/g, "&quot;");
 }
 
-function buildGeometrySvg(shapefile, width, height, padding = 16) {
+const VIEW = { width: 650, height: 390, padding: 44 };
+
+// Well-known datum names as written in .prj files.
+function projectionName(name) {
+	if (/^GCS WGS[ _]?(19)?84$|^WGS[ _]?84$/i.test(name)) return "WGS 84";
+	return name;
+}
+
+// Keep the number of decimals the .dbf declares (48.0, not 48).
+function cell(value, field) {
+	if (typeof value === "number" && field.decimalCount)
+		return value.toFixed(field.decimalCount);
+	return value ?? "";
+}
+
+function buildSvg(shapefile) {
+	const { width, height, padding } = VIEW;
 	const bbox = computeBounds(shapefile);
 	const spanX = bbox.xmax - bbox.xmin || 1;
 	const spanY = bbox.ymax - bbox.ymin || 1;
@@ -24,359 +41,311 @@ function buildGeometrySvg(shapefile, width, height, padding = 16) {
 		(width - padding * 2) / spanX,
 		(height - padding * 2) / spanY,
 	);
-
-	const project = (pt) => {
-		const x = (pt.x - bbox.xmin) * scale + padding;
-		const y = height - ((pt.y - bbox.ymin) * scale + padding);
-		return `${x.toFixed(1)},${y.toFixed(1)}`;
-	};
-
-	const isPoint = POINT_TYPES.has(shapefile.shapeType);
-	const isPolygon = POLYGON_TYPES.has(shapefile.shapeType);
+	const left = (width - spanX * scale) / 2;
+	const bottom = (height - spanY * scale) / 2;
+	const project = (pt) =>
+		`${(left + (pt.x - bbox.xmin) * scale).toFixed(1)},${(height - bottom - (pt.y - bbox.ymin) * scale).toFixed(1)}`;
 
 	const markup = shapefile.shapes
-		.flatMap((shape) => {
-			if (shape.unsupported || shape.parts.length === 0) return [];
-
-			if (isPoint) {
-				const [x, y] = project(shape.parts[0][0]).split(",");
-				return [
-					`<circle cx="${x}" cy="${y}" r="3.5" class="shape-point" vector-effect="non-scaling-stroke" />`,
-				];
+		.map((shape, i) => {
+			if (shape.unsupported || shape.parts.length === 0) return "";
+			if (
+				POINT_TYPES.has(shape.shapeType) ||
+				MULTIPOINT_TYPES.has(shape.shapeType)
+			) {
+				return shape.parts[0]
+					.map((pt) => {
+						const [x, y] = project(pt).split(",");
+						return `<circle data-i="${i}" class="shape shape-point" cx="${x}" cy="${y}" r="5" />`;
+					})
+					.join("");
 			}
-
-			return shape.parts.map((part) => {
-				if (part.length === 0) return "";
-				const d = part
-					.map((pt, i) => `${i === 0 ? "M" : "L"}${project(pt)}`)
-					.join(" ");
-				return `<path d="${isPolygon ? `${d} Z` : d}" class="${
-					isPolygon ? "shape-polygon" : "shape-line"
-				}" vector-effect="non-scaling-stroke" />`;
-			});
-		})
-		.join("");
-
-	return `<svg viewBox="0 0 ${width} ${height}" class="shapefile-svg" role="img" aria-label="Shapefile geometry preview"><g class="shapefile-geom-group">${markup}</g></svg>`;
-}
-
-/** Render an attribute table from parsed .dbf records, capped for DOM size. */
-function buildAttributeTable(dbf, maxRows = 500) {
-	if (!dbf || dbf.fields.length === 0) {
-		return `<p class="empty-state">No .dbf file loaded: attributes will appear here once one is added.</p>`;
-	}
-
-	const columns = ["FID", ...dbf.fields.map((f) => f.name)];
-	const rows = dbf.records.slice(0, maxRows);
-
-	const head = columns.map((c) => `<th>${escapeHtml(c)}</th>`).join("");
-	const body = rows
-		.map((record, i) => {
-			const cells = columns
-				.map((col) =>
-					col === "FID"
-						? `<td>${i}</td>`
-						: `<td>${escapeHtml(record[col] ?? "")}</td>`,
-				)
+			const polygon = POLYGON_TYPES.has(shape.shapeType);
+			const d = shape.parts
+				.filter((part) => part.length)
+				.map((part) => `M${part.map(project).join("L")}${polygon ? "Z" : ""}`)
 				.join("");
-			return `<tr>${cells}</tr>`;
+			return `<path data-i="${i}" class="shape ${polygon ? "shape-polygon" : "shape-line"}" fill-rule="evenodd" d="${d}" />`;
 		})
 		.join("");
 
-	const truncated =
-		dbf.records.length > maxRows
-			? `<p class="preview-details">Showing first ${maxRows} of ${dbf.records.length} records.</p>`
-			: "";
-
-	return `
-    <div class="shapefile-table-scroll">
-      <table class="shapefile-table">
-        <thead><tr>${head}</tr></thead>
-        <tbody>${body}</tbody>
-      </table>
-    </div>
-    ${truncated}
-  `;
+	return `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Map of the layer"><g>${markup}</g></svg>`;
 }
+
+// Twice the signed area: negative for clockwise (outer) rings in a shapefile.
+function signedArea(ring) {
+	return ring.reduce((sum, [x, y], i) => {
+		const [nx, ny] = ring[(i + 1) % ring.length];
+		return sum + x * ny - nx * y;
+	}, 0);
+}
+
+function contains(ring, [x, y]) {
+	let inside = false;
+	for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+		const [xi, yi] = ring[i];
+		const [xj, yj] = ring[j];
+		if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi)
+			inside = !inside;
+	}
+	return inside;
+}
+
+function geometry(shape) {
+	const parts = shape.parts
+		.map((part) => part.map((p) => [p.x, p.y]))
+		.filter((p) => p.length);
+	if (!parts.length || shape.unsupported) return null;
+	if (POINT_TYPES.has(shape.shapeType))
+		return { type: "Point", coordinates: parts[0][0] };
+	if (MULTIPOINT_TYPES.has(shape.shapeType))
+		return { type: "MultiPoint", coordinates: parts[0] };
+	if (!POLYGON_TYPES.has(shape.shapeType)) {
+		return parts.length === 1
+			? { type: "LineString", coordinates: parts[0] }
+			: { type: "MultiLineString", coordinates: parts };
+	}
+	// GeoJSON wants counter-clockwise outer rings, each followed by its holes.
+	const polygons = parts
+		.filter((r) => signedArea(r) <= 0)
+		.map((r) => [r.reverse()]);
+	for (const hole of parts.filter((r) => !polygons.some((p) => p[0] === r))) {
+		const owner = polygons.find((p) => contains(p[0], hole[0]));
+		if (owner) owner.push(hole.reverse());
+		else polygons.push([hole]);
+	}
+	return polygons.length === 1
+		? { type: "Polygon", coordinates: polygons[0] }
+		: { type: "MultiPolygon", coordinates: polygons };
+}
+
+let cleanup = () => {};
 
 export async function mount(container) {
 	container.innerHTML = `
-    <div class="actions-row">
-      <label class="btn btn-secondary btn-file">
-        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M12 16V4"></path>
-          <polyline points="7 9 12 4 17 9"></polyline>
-          <path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"></path>
-        </svg>
-        <span id="shp-label">Upload .shp file...</span>
-        <input type="file" id="shp-input" accept=".shp" class="visually-hidden" />
-      </label>
-      <label class="btn btn-secondary btn-file">
-        <span id="dbf-label">+ Add .dbf attributes</span>
-        <input type="file" id="dbf-input" accept=".dbf" class="visually-hidden" />
-      </label>
-      <label class="btn btn-secondary btn-file">
-        <span id="prj-label">+ Add .prj projection</span>
-        <input type="file" id="prj-input" accept=".prj" class="visually-hidden" />
-      </label>
+		<div class="workspace shp">
+			<section class="pane" id="drop">
+				<h2 id="layer">No layer open</h2>
+				<div class="shp-map">
+					<div id="map" tabindex="0" aria-label="Map. Plus and minus zoom, 0 resets."></div>
+					<p id="hint">Drop your files here</p>
+				</div>
+				<p class="pane-note error" id="error" role="status" hidden></p>
+			</section>
+			<aside class="pane">
+				<h2>Attributes</h2>
+				<div class="shp-table"><table class="data-table"><thead id="head"></thead><tbody id="body"></tbody></table></div>
+				<p id="meta">Open a .shp file to see its attributes.</p>
+			</aside>
+		</div>
+		<div class="actionbar">
+			<button type="button" class="btn btn-primary" id="open-btn">Open files</button>
+			<button type="button" class="btn" id="zoom-btn" disabled>Zoom to layer</button>
+			<button type="button" class="btn" id="export-btn" disabled>Export GeoJSON</button>
+			<input type="file" id="files" multiple accept=".shp,.dbf,.shx,.prj" hidden>
+		</div>`;
 
-      <div class="actions-row__right">
-        <button id="clear-btn" type="button" class="btn btn-secondary" disabled>Clear Session</button>
-      </div>
-    </div>
+	const $ = (id) => container.querySelector(`#${id}`);
+	const map = $("map");
+	const view = { scale: 1, x: 0, y: 0 };
+	let layer = null;
 
-    <p class="empty-state" id="empty-state">
-      Upload a .shp file to preview its geometry. Add a matching .dbf file to browse its attribute table,
-      and a .prj file to see its coordinate reference system.
-    </p>
-
-    <div class="shapefile-layout" id="layout" hidden>
-      <div class="shapefile-canvas-wrap">
-        <span class="field-label">Geometry Preview</span>
-        <div class="shapefile-canvas">
-          <div id="geometry-preview" class="shapefile-canvas-inner"></div>
-          <div class="shapefile-zoom-controls">
-            <button type="button" class="zoom-btn" id="zoom-in-btn" aria-label="Zoom in" disabled>+</button>
-            <button type="button" class="zoom-btn" id="zoom-out-btn" aria-label="Zoom out" disabled>&minus;</button>
-            <button type="button" class="zoom-btn" id="zoom-reset-btn" aria-label="Reset view" disabled>
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M8 3H5a2 2 0 0 0-2 2v3"></path>
-                <path d="M21 8V5a2 2 0 0 0-2-2h-3"></path>
-                <path d="M3 16v3a2 2 0 0 0 2 2h3"></path>
-                <path d="M16 21h3a2 2 0 0 0 2-2v-3"></path>
-              </svg>
-            </button>
-          </div>
-        </div>
-        <p class="preview-details">Scroll to zoom, drag to pan, double-click to reset.</p>
-      </div>
-      <div class="shapefile-table-wrap">
-        <span class="field-label" id="table-title">Attribute Table</span>
-        <div id="attribute-table"></div>
-      </div>
-    </div>
-
-    <div class="shapefile-meta" id="meta" hidden>
-      <span id="meta-crs"></span>
-      <span id="meta-bounds"></span>
-    </div>
-  `;
-
-	const shpInput = container.querySelector("#shp-input");
-	const dbfInput = container.querySelector("#dbf-input");
-	const prjInput = container.querySelector("#prj-input");
-	const shpLabel = container.querySelector("#shp-label");
-	const dbfLabel = container.querySelector("#dbf-label");
-	const prjLabel = container.querySelector("#prj-label");
-	const clearBtn = container.querySelector("#clear-btn");
-	const emptyState = container.querySelector("#empty-state");
-	const layout = container.querySelector("#layout");
-	const geometryPreview = container.querySelector("#geometry-preview");
-	const attributeTable = container.querySelector("#attribute-table");
-	const tableTitle = container.querySelector("#table-title");
-	const meta = container.querySelector("#meta");
-	const metaCrs = container.querySelector("#meta-crs");
-	const metaBounds = container.querySelector("#meta-bounds");
-	const zoomInBtn = container.querySelector("#zoom-in-btn");
-	const zoomOutBtn = container.querySelector("#zoom-out-btn");
-	const zoomResetBtn = container.querySelector("#zoom-reset-btn");
-
-	let shapefile = null;
-	let dbf = null;
-	let crsName = null;
-	let geomGroup = null;
-
-	const MIN_SCALE = 1;
-	const MAX_SCALE = 25;
-	const view = { scale: 1, panX: 0, panY: 0 };
-
-	function clamp(v, min, max) {
-		return Math.min(max, Math.max(min, v));
-	}
-
-	function applyTransform() {
-		if (!geomGroup) return;
-		geomGroup.setAttribute(
-			"transform",
-			`translate(${view.panX} ${view.panY}) scale(${view.scale})`,
+	const applyView = () => {
+		map
+			.querySelector("g")
+			?.setAttribute(
+				"transform",
+				`translate(${view.x} ${view.y}) scale(${view.scale})`,
+			);
+	};
+	const resetView = () => {
+		Object.assign(view, { scale: 1, x: 0, y: 0 });
+		applyView();
+	};
+	// Pointer position in the SVG's own coordinates.
+	const pointAt = (e) => {
+		const svg = map.querySelector("svg");
+		return new DOMPoint(e.clientX, e.clientY).matrixTransform(
+			svg.getScreenCTM().inverse(),
 		);
-	}
+	};
+	const zoomAt = (x, y, factor) => {
+		const scale = Math.min(25, Math.max(1, view.scale * factor));
+		const applied = scale / view.scale;
+		view.x = x - (x - view.x) * applied;
+		view.y = y - (y - view.y) * applied;
+		view.scale = scale;
+		applyView();
+	};
 
-	function resetView() {
-		view.scale = 1;
-		view.panX = 0;
-		view.panY = 0;
-		applyTransform();
-	}
-
-	function zoomAt(x, y, factor) {
-		if (!geomGroup) return;
-		const newScale = clamp(view.scale * factor, MIN_SCALE, MAX_SCALE);
-		const applied = newScale / view.scale;
-		view.panX = x - (x - view.panX) * applied;
-		view.panY = y - (y - view.panY) * applied;
-		view.scale = newScale;
-		applyTransform();
-	}
-
-	function zoomStep(factor) {
-		const rect = geometryPreview.getBoundingClientRect();
-		zoomAt(rect.width / 2, rect.height / 2, factor);
-	}
-
-	function formatCoord(n) {
-		return Number.isFinite(n) ? n.toFixed(4) : "-";
+	function select(index) {
+		for (const el of container.querySelectorAll("[data-i]")) {
+			const on = Number(el.dataset.i) === index;
+			el.classList.toggle("is-selected", on);
+			if (on && el.tagName === "TR") el.scrollIntoView({ block: "nearest" });
+		}
 	}
 
 	function render() {
-		if (!shapefile) {
-			emptyState.hidden = false;
-			layout.hidden = true;
-			meta.hidden = true;
-			geomGroup = null;
-			zoomInBtn.disabled = true;
-			zoomOutBtn.disabled = true;
-			zoomResetBtn.disabled = true;
-			return;
-		}
-
-		emptyState.hidden = true;
-		layout.hidden = false;
-		meta.hidden = false;
-
-		const width = geometryPreview.clientWidth || 300;
-		const height = geometryPreview.clientHeight || 225;
-		geometryPreview.innerHTML = buildGeometrySvg(shapefile, width, height);
-		geomGroup = geometryPreview.querySelector(".shapefile-geom-group");
+		const { shp, dbf, prj, name } = layer;
+		$("layer").textContent = name;
+		$("hint").hidden = true;
+		map.innerHTML = buildSvg(shp);
 		resetView();
 
-		zoomInBtn.disabled = false;
-		zoomOutBtn.disabled = false;
-		zoomResetBtn.disabled = false;
+		const columns = dbf?.fields.map((f) => f.name) ?? [];
+		$("head").innerHTML = columns.length
+			? `<tr>${columns.map((c) => `<th>${escapeHtml(c)}</th>`).join("")}</tr>`
+			: "";
+		$("body").innerHTML = (dbf?.records.slice(0, 500) ?? [])
+			.map(
+				(record, i) =>
+					`<tr data-i="${i}" tabindex="0">${dbf.fields.map((f) => `<td>${escapeHtml(cell(record[f.name], f))}</td>`).join("")}</tr>`,
+			)
+			.join("");
 
-		const featureCount = shapefile.shapes.filter((s) => !s.unsupported).length;
-		tableTitle.textContent = dbf
-			? `Attribute Table (.dbf): ${featureCount} features`
-			: `Geometry loaded: ${featureCount} features (no .dbf attached)`;
-		attributeTable.innerHTML = buildAttributeTable(dbf);
-
-		const bounds = computeBounds(shapefile);
-		metaCrs.textContent = crsName
-			? `CRS: ${crsName}`
-			: "CRS: unknown (no .prj provided)";
-		metaBounds.textContent = `Bounds: ${formatCoord(bounds.xmin)}, ${formatCoord(bounds.ymin)} → ${formatCoord(bounds.xmax)}, ${formatCoord(bounds.ymax)}`;
-
-		clearBtn.disabled = false;
+		const n = shp.shapes.length;
+		const kind = POLYGON_TYPES.has(shp.shapeType)
+			? "polygon"
+			: POINT_TYPES.has(shp.shapeType)
+				? "point"
+				: "feature";
+		const notes = [
+			`Projection: ${prj ?? "unknown"}. ${n} ${kind}${n === 1 ? "" : "s"}.`,
+		];
+		if (!dbf) notes.push("Add the .dbf file to see attributes.");
+		else if (dbf.records.length > 500)
+			notes.push("The table shows the first 500 rows.");
+		$("meta").textContent = notes.join(" ");
+		$("zoom-btn").disabled = false;
+		$("export-btn").disabled = false;
 	}
 
-	function pointerPos(evt) {
-		const rect = geometryPreview.getBoundingClientRect();
-		return { x: evt.clientX - rect.left, y: evt.clientY - rect.top };
+	async function open(fileList) {
+		const files = Object.fromEntries(
+			[...fileList].map((f) => [f.name.split(".").pop().toLowerCase(), f]),
+		);
+		$("error").hidden = true;
+		try {
+			// Sidecar files may be added after the .shp.
+			if (!files.shp && !layer)
+				throw new Error(
+					"Choose a .shp file, with its .dbf and .prj if you have them.",
+				);
+			const next = files.shp
+				? {
+						name: files.shp.name.replace(/\.shp$/i, ""),
+						shp: parseShapefile(await files.shp.arrayBuffer()),
+					}
+				: { ...layer };
+			if (files.dbf) next.dbf = parseDbf(await files.dbf.arrayBuffer());
+			if (files.prj) {
+				const text = await files.prj.text();
+				next.prj = projectionName(parsePrjName(text));
+				next.projected = /^\s*PROJCS/i.test(text);
+			}
+			layer = next;
+			render();
+		} catch (err) {
+			$("error").textContent = err.message;
+			$("error").hidden = false;
+		}
 	}
 
-	geometryPreview.addEventListener(
+	$("open-btn").addEventListener("click", () => $("files").click());
+	$("files").addEventListener("change", async () => {
+		await open($("files").files);
+		$("files").value = "";
+	});
+	$("drop").addEventListener("dragover", (e) => e.preventDefault());
+	$("drop").addEventListener("drop", (e) => {
+		e.preventDefault();
+		open(e.dataTransfer.files);
+	});
+	$("zoom-btn").addEventListener("click", resetView);
+	$("export-btn").addEventListener("click", () => {
+		const collection = {
+			type: "FeatureCollection",
+			features: layer.shp.shapes.map((shape, i) => ({
+				type: "Feature",
+				properties: layer.dbf?.records[i] ?? {},
+				geometry: geometry(shape),
+			})),
+		};
+		const url = URL.createObjectURL(
+			new Blob([JSON.stringify(collection)], { type: "application/geo+json" }),
+		);
+		Object.assign(document.createElement("a"), {
+			href: url,
+			download: `${layer.name}.geojson`,
+		}).click();
+		setTimeout(() => URL.revokeObjectURL(url), 1000);
+		if (layer.projected) {
+			$("meta").textContent =
+				"Exported in the layer's own projected coordinates, not converted to WGS 84.";
+		}
+	});
+
+	let drag = null;
+	map.addEventListener(
 		"wheel",
 		(e) => {
-			if (!geomGroup) return;
+			if (!layer) return;
 			e.preventDefault();
-			const { x, y } = pointerPos(e);
-			const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
-			zoomAt(x, y, factor);
+			const p = pointAt(e);
+			zoomAt(p.x, p.y, e.deltaY < 0 ? 1.15 : 1 / 1.15);
 		},
 		{ passive: false },
 	);
-
-	let dragState = null;
-
-	geometryPreview.addEventListener("pointerdown", (e) => {
-		if (!geomGroup) return;
-		dragState = {
-			startX: e.clientX,
-			startY: e.clientY,
-			startPanX: view.panX,
-			startPanY: view.panY,
+	map.addEventListener("pointerdown", (e) => {
+		if (!layer) return;
+		drag = {
+			start: pointAt(e),
+			x: view.x,
+			y: view.y,
+			moved: false,
+			target: e.target,
 		};
-		geometryPreview.setPointerCapture(e.pointerId);
-		geometryPreview.classList.add("is-panning");
+		map.setPointerCapture(e.pointerId);
+	});
+	map.addEventListener("pointermove", (e) => {
+		if (!drag) return;
+		const p = pointAt(e);
+		if (Math.hypot(p.x - drag.start.x, p.y - drag.start.y) > 3)
+			drag.moved = true;
+		view.x = drag.x + p.x - drag.start.x;
+		view.y = drag.y + p.y - drag.start.y;
+		applyView();
+	});
+	map.addEventListener("pointerup", () => {
+		if (drag && !drag.moved && drag.target.dataset?.i)
+			select(Number(drag.target.dataset.i));
+		drag = null;
+	});
+	map.addEventListener("pointercancel", () => {
+		drag = null;
+	});
+	map.addEventListener("keydown", (e) => {
+		if (!layer) return;
+		if (e.key === "+" || e.key === "=")
+			zoomAt(VIEW.width / 2, VIEW.height / 2, 1.4);
+		else if (e.key === "-") zoomAt(VIEW.width / 2, VIEW.height / 2, 1 / 1.4);
+		else if (e.key === "0") resetView();
+	});
+	const pick = (e) => {
+		const row = e.target.closest("tr");
+		if (row) select(Number(row.dataset.i));
+	};
+	$("body").addEventListener("click", pick);
+	$("body").addEventListener("keydown", (e) => {
+		if (e.key === "Enter") pick(e);
 	});
 
-	geometryPreview.addEventListener("pointermove", (e) => {
-		if (!dragState) return;
-		view.panX = dragState.startPanX + (e.clientX - dragState.startX);
-		view.panY = dragState.startPanY + (e.clientY - dragState.startY);
-		applyTransform();
-	});
-
-	function endDrag() {
-		dragState = null;
-		geometryPreview.classList.remove("is-panning");
-	}
-
-	geometryPreview.addEventListener("pointerup", endDrag);
-	geometryPreview.addEventListener("pointercancel", endDrag);
-	geometryPreview.addEventListener("pointerleave", endDrag);
-	geometryPreview.addEventListener("dblclick", resetView);
-
-	zoomInBtn.addEventListener("click", () => zoomStep(1.4));
-	zoomOutBtn.addEventListener("click", () => zoomStep(1 / 1.4));
-	zoomResetBtn.addEventListener("click", resetView);
-
-	shpInput.addEventListener("change", async () => {
-		const file = shpInput.files?.[0];
-		if (!file) return;
-		try {
-			shapefile = parseShapefile(await file.arrayBuffer());
-			shpLabel.textContent = file.name;
-			render();
-		} catch {
-			shapefile = null;
-			render();
-		}
-	});
-
-	dbfInput.addEventListener("change", async () => {
-		const file = dbfInput.files?.[0];
-		if (!file) return;
-		try {
-			dbf = parseDbf(await file.arrayBuffer());
-			dbfLabel.textContent = file.name;
-			render();
-		} catch {
-			dbf = null;
-		}
-	});
-
-	prjInput.addEventListener("change", async () => {
-		const file = prjInput.files?.[0];
-		if (!file) return;
-		try {
-			crsName = parsePrjName(await file.text());
-			prjLabel.textContent = file.name;
-			render();
-		} catch {
-			crsName = null;
-		}
-	});
-
-	clearBtn.addEventListener("click", () => {
-		shapefile = null;
-		dbf = null;
-		crsName = null;
-		shpInput.value = "";
-		dbfInput.value = "";
-		prjInput.value = "";
-		shpLabel.textContent = "Upload .shp file...";
-		dbfLabel.textContent = "+ Add .dbf attributes";
-		prjLabel.textContent = "+ Add .prj projection";
-		clearBtn.disabled = true;
-		render();
-	});
-
-	window.addEventListener("resize", () => {
-		if (shapefile) render();
-	});
-
-	render();
+	cleanup = () => {
+		layer = null;
+	};
 }
 
-export async function unmount() {}
+export async function unmount() {
+	cleanup();
+}
